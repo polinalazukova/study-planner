@@ -22,7 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('📚 Учебный план'),
+        title: const Text('Планировщик'),
         actions: [
           IconButton(
             icon: const Icon(Icons.calendar_today),

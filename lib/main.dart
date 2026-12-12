@@ -18,8 +18,12 @@ class StudyPlannerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Study Planner',
-      theme: ThemeData(primarySwatch: Colors.indigo),
+      title: 'Планировщик',
+      theme: ThemeData(
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: const Color.fromARGB(255, 123, 124, 131),
+  ),
+),
       home: HomeScreen(repository: repository),
     );
   }

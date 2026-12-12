@@ -430,7 +430,9 @@ class _DayPlanScreenState extends State<DayPlanScreen> {
                           label: const Text('Добавить место'),
                         ),
                         TextButton.icon(
-                          onPressed: () => editRoute(),
+                          onPressed: repo.places.length >= 2
+                              ? () => editRoute()
+                              : null,
                           icon: const Icon(Icons.add_road),
                           label: const Text('Добавить маршрут'),
                         ),

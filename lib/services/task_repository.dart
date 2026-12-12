@@ -9,7 +9,7 @@ class TaskRepository {
   late Box _box;
   late Box _settings;
 
-  static const _initialPlaces = ['Дом', 'Зал', 'Институт'];
+  static const _initialPlaces = ['Дом'];
 
     Future<void> init() async {
     await Hive.initFlutter();
@@ -146,8 +146,26 @@ class TaskRepository {
     final saved = _settings.get('places');
 
     if (saved is! List) {
-      return List<String>.of(_initialPlaces);
+  final result = List<String>.of(_initialPlaces);
+
+  const oldPlaces = ['Дом', 'Зал', 'Институт'];
+
+  for (final place in oldPlaces) {
+    if (place == 'Дом') continue;
+
+    final hasRoute = oldPlaces.any(
+      (other) =>
+          other != place &&
+          travelMinutes(place, other) != null,
+    );
+
+    if (hasRoute) {
+      result.add(place);
     }
+  }
+
+  return result;
+}
 
     return <String>{
       'Дом',
@@ -192,23 +210,21 @@ class TaskRepository {
   }
 
   int? travelMinutes(String from, String to) {
-    if (from == to) return 0;
+  if (from == to) return 0;
 
-    final saved = _settings.get(_routeKey(from, to));
-    if (saved is int) return saved;
+  final saved = _settings.get(_routeKey(from, to));
 
-    // Учитываем минуты, сохранённые предыдущей версией приложения.
-    if (_initialPlaces.contains(from) && _initialPlaces.contains(to)) {
-      final oldKey = 'route:${_pair(from, to).join('|')}';
-      final oldValue = _settings.get(oldKey);
-      if (oldValue is int) return oldValue;
+  if (saved is int) return saved;
 
-      if (from == 'Зал' || to == 'Зал') return 30;
-      return 40; // Дом ↔ Институт
-    }
+  // Поддержка ранее сохранённых маршрутов.
+  final oldKey = 'route:${_pair(from, to).join('|')}';
+  final oldValue = _settings.get(oldKey);
 
-    return null; // Пользователь ещё не задавал этот маршрут.
-  }
+  if (oldValue is int) return oldValue;
+
+  // Пользователь ещё не указал время в пути.
+  return null;
+}
 
   Future<void> saveTravelMinutes(String from, String to, int minutes) async {
     if (from == to) throw const FormatException('Выбери два разных места');
