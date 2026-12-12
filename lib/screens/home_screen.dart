@@ -5,7 +5,7 @@ import '../services/task_repository.dart';
 import '../widgets/stat_item.dart';
 import '../widgets/task_card.dart';
 import '../widgets/section_header.dart';
-import '../utils/formatters.dart';
+import 'day_plan_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final TaskRepository repository;
@@ -30,8 +30,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.auto_awesome),
-            tooltip: 'ML-рекомендации (скоро!)',
-            onPressed: () => _showMLRecommendations(context),
+            tooltip: 'Предложить план дня',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => DayPlanScreen(
+                  repository: widget.repository,
+                  date: _selectedDate,
+                  ),
+                  ),
+            ),
           ),
         ],
       ),
@@ -145,6 +153,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildTaskCard(Task task) {
     return TaskCard(
       task: task,
+      onEdit: () => _addTaskDialog(context, existing: task),
       onToggleComplete: () {
         setState(() {
           task.isCompleted = !task.isCompleted;
@@ -171,193 +180,285 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _addTaskDialog(BuildContext context) {
-    final titleController = TextEditingController();
-    final commentController = TextEditingController();
-    final plannedMinutesController = TextEditingController();
-    Difficulty selectedDifficulty = Difficulty.medium;
-    TimeOfDay? selectedTime;
-    bool isFlexible = true;
+      Future<void> _addTaskDialog(BuildContext context, {Task? existing}) async {
+    final editing = existing != null;
 
-    showDialog(
+    var title = existing?.title ?? '';
+    var note = existing?.comment ?? '';
+    var minutesText = existing?.plannedMinutes.toString() ?? '';
+    var difficulty = existing?.difficulty ?? Difficulty.medium;
+    var date = existing?.deadline ?? _selectedDate;
+    var flexible = existing?.isFlexible ?? true;
+    String? place = existing?.place;
+
+    final oldSlot = existing?.timeSlot;
+    TimeOfDay? time = oldSlot == null ? null : TimeOfDay.fromDateTime(oldSlot);
+
+    final oldPlace = existing?.place;
+
+    final places = <String>{
+      ...widget.repository.places,
+      if (oldPlace != null && oldPlace.isNotEmpty) oldPlace,
+    }.toList();
+    String? error;
+    var saving = false;
+
+    // Ключ нужен, чтобы выбор «15 / 30 / 45 / 60» обновлял поле минут.
+    var minutesRevision = 0;
+
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('✨ Новая задача'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleController,
-                  decoration: const InputDecoration(
-                    hintText: 'Что нужно сделать?',
-                    prefixIcon: Icon(Icons.title),
-                  ),
-                ),
-                const SizedBox(height: 15),
-                TextField(
-                  controller: commentController,
-                  decoration: const InputDecoration(
-                    hintText: 'Заметка (необязательно)',
-                    prefixIcon: Icon(Icons.note_alt),
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                ),
-                const SizedBox(height: 15),
-                Row(
-                  children: [
-                    const Icon(Icons.schedule, size: 20),
-                    const SizedBox(width: 8),
-                    const Text('Точное время нужно?'),
-                    const Spacer(),
-                    Switch(
-                      value: !isFlexible,
-                      onChanged: (val) {
-                        setDialogState(() => isFlexible = !val);
-                      },
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) {
+          Future<void> save() async {
+            if (saving) return;
+
+            final minutes = int.tryParse(minutesText.trim());
+            final selectedTime = time;
+
+            if (title.trim().isEmpty) {
+              refresh(() => error = 'Введи название дела');
+              return;
+            }
+
+            if (minutes == null || minutes <= 0) {
+              refresh(() => error = 'Введи длительность больше нуля');
+              return;
+            }
+
+            if (!flexible && selectedTime == null) {
+              refresh(() => error = 'Выбери время начала дела');
+              return;
+            }
+
+            final slot = flexible || selectedTime == null
+                ? null
+                : DateTime(
+                    date.year,
+                    date.month,
+                    date.day,
+                    selectedTime.hour,
+                    selectedTime.minute,
+                  );
+
+            final task = Task(
+              // При редактировании сохраняем ключ исходной записи в Hive.
+              id: existing?.id ?? DateTime.now().toString(),
+              title: title.trim(),
+              comment: note.trim().isEmpty ? null : note.trim(),
+              deadline: date,
+              timeSlot: slot,
+              isFlexible: flexible,
+              plannedMinutes: minutes,
+              difficulty: difficulty,
+              place: place,
+              isCompleted: existing?.isCompleted ?? false,
+              actualMinutes: existing?.actualMinutes,
+              topic: existing?.topic,
+              kind: existing?.kind,
+              predictedMinutes: existing?.predictedMinutes,
+            );
+
+            refresh(() {
+              saving = true;
+              error = null;
+            });
+
+            try {
+              if (editing) {
+                await widget.repository.editTask(task);
+              } else {
+                await widget.repository.addTask(task);
+              }
+            } catch (e) {
+              if (context.mounted) {
+                refresh(() {
+                  saving = false;
+                  error = 'Не удалось сохранить дело: $e';
+                });
+              }
+              return;
+            }
+
+            if (dialogContext.mounted) {
+              Navigator.pop(dialogContext, true);
+            }
+          }
+
+          return AlertDialog(
+            title: Text(editing ? 'Редактировать дело' : '✨ Новая задача'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    initialValue: title,
+                    decoration: const InputDecoration(
+                      labelText: 'Название дела',
+                      hintText: 'Что нужно сделать?',
+                      prefixIcon: Icon(Icons.title),
                     ),
-                  ],
-                ),
-                if (!isFlexible) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Text('🕐 Время: '),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () async {
-                            final picked = await showTimePicker(
-                              context: context,
-                              initialTime: TimeOfDay.now(),
-                            );
-                            if (picked != null) {
-                              setDialogState(() => selectedTime = picked);
-                            }
-                          },
-                          child: Text(
-                            selectedTime != null
-                                ? '${selectedTime!.hour.toString().padLeft(2, '0')}:${selectedTime!.minute.toString().padLeft(2, '0')}'
-                                : 'Выбрать',
-                          ),
-                        ),
+                    onChanged: (value) => title = value,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: note,
+                    minLines: 1,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Заметка',
+                      prefixIcon: Icon(Icons.note_alt_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (value) => note = value,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: place ?? '',
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Место',
+                      prefixIcon: Icon(Icons.place_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Можно сделать где угодно'),
                       ),
+                      for (final name in places)
+                        DropdownMenuItem(value: name, child: Text(name)),
                     ],
+                    onChanged: (value) {
+                      place = value == null || value.isEmpty ? null : value;
+                    },
                   ),
-                ],
-                const SizedBox(height: 15),
-                Row(
-                  children: [
-                    const Text('⏱ Минут: '),
-                    Expanded(
-                      child: TextField(
-                        controller: plannedMinutesController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          hintText: 'Введи время (например, 13)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    icon: const Icon(Icons.calendar_today_outlined),
+                    label: Text(
+                      'Дата: ${date.day.toString().padLeft(2, '0')}.'
+                      '${date.month.toString().padLeft(2, '0')}.${date.year}',
                     ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [15, 30, 45, 60].map((mins) {
-                    return ChoiceChip(
-                      label: Text('$mins мин'),
-                      selected: false,
-                      onSelected: (selected) {
-                        if (selected) {
-                          setDialogState(() {
-                            plannedMinutesController.text = mins.toString();
-                          });
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: date,
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime(2100),
+                      );
+                      if (picked != null && context.mounted) {
+                        refresh(() => date = picked);
+                      }
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Назначить точное время'),
+                    value: !flexible,
+                    onChanged: (value) => refresh(() => flexible = !value),
+                  ),
+                  if (!flexible)
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.schedule),
+                      label: Text(time?.format(context) ?? 'Выбрать время'),
+                      onPressed: () async {
+                        final picked = await showTimePicker(
+                          context: context,
+                          initialTime: time ?? TimeOfDay.now(),
+                        );
+                        if (picked != null && context.mounted) {
+                          refresh(() => time = picked);
                         }
                       },
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 15),
-                Row(
-                  children: [
-                    const Text('📊 Сложность: '),
-                    Expanded(
-                      child: DropdownButton<Difficulty>(
-                        value: selectedDifficulty,
-                        isExpanded: true,
-                        items: Difficulty.values.map((diff) {
-                          return DropdownMenuItem(
-                            value: diff,
-                            child: Row(
-                              children: [
-                                Icon(diff.icon, color: diff.color, size: 20),
-                                const SizedBox(width: 8),
-                                Text(diff.text),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setDialogState(() => selectedDifficulty = val);
-                          }
-                        },
+                    ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: ValueKey(minutesRevision),
+                    initialValue: minutesText,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Сколько минут планируешь?',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (value) => minutesText = value,
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final value in [15, 30, 45, 60])
+                        ActionChip(
+                          label: Text('$value мин'),
+                          onPressed: () {
+                            refresh(() {
+                              minutesText = value.toString();
+                              minutesRevision++;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<Difficulty>(
+                    initialValue: difficulty,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Сложность',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final level in Difficulty.values)
+                        DropdownMenuItem(
+                          value: level,
+                          child: Row(
+                            children: [
+                              Icon(level.icon, color: level.color, size: 20),
+                              const SizedBox(width: 8),
+                              Text(level.text),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) difficulty = value;
+                    },
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
                       ),
                     ),
                   ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(dialogContext),
+                child: const Text('Отмена'),
+              ),
+              FilledButton(
+                onPressed: saving ? null : save,
+                child: Text(
+                  saving ? 'Сохранение…' : (editing ? 'Сохранить' : 'Добавить'),
                 ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Отмена'),
-            ),
-            TextButton(
-              onPressed: () {
-                if (titleController.text.isNotEmpty &&
-                    plannedMinutesController.text.isNotEmpty) {
-                  final plannedMins =
-                      int.tryParse(plannedMinutesController.text) ?? 30;
-                  DateTime? timeSlot;
-                  if (!isFlexible && selectedTime != null) {
-                    timeSlot = DateTime(
-                      _selectedDate.year,
-                      _selectedDate.month,
-                      _selectedDate.day,
-                      selectedTime!.hour,
-                      selectedTime!.minute,
-                    );
-                  }
-                  final task = Task(
-                    id: DateTime.now().toString(),
-                    title: titleController.text,
-                    comment: commentController.text.isNotEmpty
-                        ? commentController.text
-                        : null,
-                    deadline: _selectedDate,
-                    timeSlot: timeSlot,
-                    isFlexible: isFlexible,
-                    plannedMinutes: plannedMins,
-                    difficulty: selectedDifficulty,
-                  );
-                  widget.repository.addTask(task);
-                  Navigator.pop(context);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Заполни название и время')),
-                  );
-                }
-              },
-              child: const Text('Добавить'),
-            ),
-          ],
-        ),
+              ),
+            ],
+          );
+        },
       ),
     );
+
+    // При переносе задачи показываем дату, на которую её сохранили.
+    if (saved == true && mounted && !DateUtils.isSameDay(_selectedDate, date)) {
+      setState(() => _selectedDate = date);
+    }
   }
 
   // ⭐ Диалог изменения времени
@@ -448,40 +549,5 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
-  // ⭐ Диалог ML-рекомендаций (заглушка)
-  void _showMLRecommendations(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.auto_awesome, color: Colors.amber),
-            SizedBox(width: 8),
-            Text('🤖 ML-рекомендации'),
-          ],
-        ),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Эта функция будет доступна позже',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            SizedBox(height: 16),
-            Text('• Прогноз времени на основе истории'),
-            Text('• Рекомендации по лучшему времени'),
-            Text('• Предупреждения о перегрузке'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Понятно'),
-          ),
-        ],
-      ),
-    );
-  }
+  
 }

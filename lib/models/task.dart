@@ -13,6 +13,10 @@ class Task {
   int plannedMinutes;
   int? actualMinutes;
   Difficulty difficulty;
+  String? topic;
+  String? kind;
+  int? predictedMinutes;
+  String? place;
 
   Task({
     required this.id,
@@ -24,6 +28,10 @@ class Task {
     this.isCompleted = false,
     this.plannedMinutes = 30,
     this.actualMinutes,
+    this.topic,
+    this.kind,
+    this.predictedMinutes,
+    this.place,
     this.difficulty = Difficulty.medium,
   });
 
@@ -31,6 +39,10 @@ class Task {
     return {
       'id': id,
       'title': title,
+      'topic': topic,
+      'kind': kind,
+      'predictedMinutes': predictedMinutes,
+      'place': place,
       'comment': comment,
       'deadline': deadline.toIso8601String(),
       'timeSlot': timeSlot?.toIso8601String(),
@@ -46,6 +58,10 @@ class Task {
     return Task(
       id: map['id'] as String,
       title: map['title'] as String,
+      topic: map['topic'] as String?,
+      kind: map['kind'] as String?,
+      predictedMinutes: map['predictedMinutes'] as int?,
+      place: map['place'] as String?,
       comment: map['comment'] as String?,
       deadline: DateTime.parse(map['deadline'] as String),
       timeSlot: map['timeSlot'] != null
